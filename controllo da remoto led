@@ -1,0 +1,357 @@
+# ==============================================
+# PROGETTO 2: Controllo Remoto via Web Server
+# Corso IoT - Modulo 1.4
+# Scheda: ESP32 - Linguaggio: MicroPython
+# ==============================================
+# Obiettivo: L'ESP32 diventa un server web.
+# Dal browser posso accendere/spegnere un LED
+# e leggere i dati del sensore DHT11.
+
+# ==============================================
+# 1. IMPORTAZIONE LIBRERIE
+# ==============================================
+import network       # Connessione Wi-Fi
+import socket        # Per creare il server web (ascolta le richieste HTTP)
+import dht           # Sensore DHT11
+import machine       # Controllo pin
+import time          # Per pause e delay
+
+# ==============================================
+# 2. CONFIGURAZIONE HARDWARE
+# ==============================================
+PIN_LED = machine.Pin(2, machine.Pin.OUT)   # LED su GPIO 5
+PIN_DHT = machine.Pin(4)                     # DHT11 su GPIO 4
+SENSORE = dht.DHT11(PIN_DHT)
+
+# Stato iniziale del LED (spento)
+PIN_LED.off()
+stato_led = "SPENTO"
+
+# ==============================================
+# 3. CONFIGURAZIONE WI-FI
+# ==============================================
+SSID = "SM-G960W1760"
+PASSWORD = "isoh3866"
+
+def connetti_wifi():
+    """
+    Connette l'ESP32 alla rete Wi-Fi.
+    Restituisce l'indirizzo IP assegnato.
+    """
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    if not wlan.isconnected():
+        print("Connessione a:", SSID)
+        wlan.connect(SSID, PASSWORD)
+        while not wlan.isconnected():
+            print(".", end="")
+            time.sleep(1)
+    
+    ip = wlan.ifconfig()[0]
+    print("\nWi-Fi connesso!")
+    print("IP del server web:", ip)
+    print("Apri il browser e digita: http://" + ip)
+    return ip
+
+# ==============================================
+# 4. FUNZIONE PER LEGGERE IL SENSORE DHT11
+# ==============================================
+def leggi_dht():
+    """
+    Legge temperatura e umidità dal DHT11.
+    Restituisce due valori, o (None, None) in caso di errore.
+    """
+    try:
+        SENSORE.measure()
+        temp = SENSORE.temperature()
+        hum = SENSORE.humidity()
+        return temp, hum
+    except Exception as e:
+        print("Errore DHT:", e)
+        return None, None
+
+# ==============================================
+# 5. PAGINA WEB (HTML + CSS incorporati)
+# ==============================================
+# Questa è la pagina che verrà mostrata nel browser.
+# È scritta come una stringa Python, con dei "segnaposto" {segnaposto}
+# che verranno sostituiti con i valori reali prima di inviarla.
+
+def genera_pagina_web(temperatura, umidita, stato_led):
+    """
+    Costruisce la pagina HTML completa con i dati attuali.
+    """
+    
+    # Determino il colore del badge di stato del LED
+    if stato_led == "ACCESO":
+        colore_stato = "limegreen"
+        testo_bottone = "Spegni LED"
+        comando_bottone = "/led_off"
+    else:
+        colore_stato = "tomato"
+        testo_bottone = "Accendi LED"
+        comando_bottone = "/led_on"
+    
+    # Gestione visualizzazione dati sensore
+    if temperatura is not None and umidita is not None:
+        riga_temp = f"<p>Temperatura: <span class='dato'>{temperatura:.1f} °C</span></p>"
+        riga_umid = f"<p>Umidità: <span class='dato'>{umidita:.1f} %</span></p>"
+    else:
+        riga_temp = "<p>Temperatura: <span class='dato errore'>Dato non disponibile</span></p>"
+        riga_umid = "<p>Umidità: <span class='dato errore'>Dato non disponibile</span></p>"
+    
+    # HTML della pagina. Nota: è una normale pagina web con CSS incorporato.
+    # I doppi {{ }} servono perché Python usa {} per la formattazione,
+    # quindi per scrivere { nel CSS dobbiamo usare {{.
+    pagina = f"""
+    <!DOCTYPE html>
+    <html lang="it">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Progetto 2 - Controllo Remoto</title>
+        <style>
+            /* CSS incorporato: stile semplice ma professionale */
+            body {{
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                background-color: #1e1e2f;
+                color: #e0e0e0;
+                text-align: center;
+                margin: 0;
+                padding: 20px;
+            }}
+            h1 {{
+                color: #00bcd4;
+                font-size: 2em;
+                margin-bottom: 10px;
+            }}
+            .container {{
+                max-width: 500px;
+                margin: 0 auto;
+                background-color: #2a2a3f;
+                border-radius: 15px;
+                padding: 25px;
+                box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+            }}
+            .stato {{ 
+                font-size: 1.5em; 
+                margin: 20px 0;
+                padding: 15px;
+                background-color: #1e1e30;
+                border-radius: 10px;
+            }}
+            .badge {{
+                display: inline-block;
+                padding: 5px 15px;
+                border-radius: 20px;
+                font-weight: bold;
+                background-color: {colore_stato};
+                color: #1e1e2f;
+            }}
+            .bottone {{
+                display: inline-block;
+                padding: 15px 30px;
+                margin: 10px;
+                font-size: 1.1em;
+                font-weight: bold;
+                text-decoration: none;
+                border-radius: 8px;
+                background-color: #00bcd4;
+                color: #1e1e2f;
+                transition: transform 0.2s, background-color 0.3s;
+            }}
+            .bottone:hover {{
+                background-color: #00e5ff;
+                transform: scale(1.05);
+            }}
+            .sensori {{
+                margin: 20px 0;
+                padding: 15px;
+                background-color: #1e1e30;
+                border-radius: 10px;
+                text-align: left;
+                padding-left: 30px;
+            }}
+            .dato {{
+                font-weight: bold;
+                color: #00bcd4;
+                font-size: 1.2em;
+            }}
+            .errore {{
+                color: tomato;
+            }}
+            .footer {{
+                margin-top: 15px;
+                font-size: 0.8em;
+                color: #888;
+            }}
+            .aggiorna {{
+                display: inline-block;
+                padding: 8px 20px;
+                margin-top: 15px;
+                background-color: #444;
+                color: #ccc;
+                text-decoration: none;
+                border-radius: 5px;
+                font-size: 0.9em;
+            }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <h1>Progetto 2</h1>
+            <h2>Controllo Remoto ESP32</h2>
+            
+            <div class="stato">
+                Stato LED: <span class="badge">{stato_led}</span>
+            </div>
+            
+            <a href="{comando_bottone}" class="bottone">{testo_bottone}</a>
+            
+            <div class="sensori">
+                <h3>Letture Sensore DHT11</h3>
+                {riga_temp}
+                {riga_umid}
+            </div>
+            
+            <a href="/" class="aggiorna">Aggiorna pagina</a>
+            
+            <div class="footer">
+                <p>ESP32 MicroPython Web Server &bull; Corso IoT</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+    return pagina
+
+# ==============================================
+# 6. AVVIO DEL SERVER WEB
+# ==============================================
+def avvia_server():
+    """
+    Crea un socket in ascolto sulla porta 80 (porta standard HTTP).
+    Restituisce l'oggetto socket.
+    """
+    # Creazione del socket
+    # AF_INET = IPv4
+    # SOCK_STREAM = TCP (affidabile, connessione stabile)
+    server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    
+    # Opzione per riutilizzare l'indirizzo dopo un riavvio rapido
+    server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    
+    # Binding: leghiamo il socket all'indirizzo IP della scheda, porta 80
+    # '0.0.0.0' significa "ascolta su tutti gli indirizzi disponibili"
+    server_socket.bind(('0.0.0.0', 80))
+    
+    # Iniziamo ad ascoltare, massimo 5 connessioni in coda
+    server_socket.listen(5)
+    print("Server web in ascolto sulla porta 80...")
+    
+    return server_socket
+
+# ==============================================
+# 7. GESTIONE DELLE RICHIESTE HTTP
+# ==============================================
+def gestisci_richiesta(client_socket):
+    """
+    Riceve una richiesta HTTP da un client (browser),
+    la interpreta e invia la risposta appropriata.
+    """
+    global stato_led  # Ci serve per modificare la variabile globale
+    
+    try:
+        # Riceviamo la richiesta (massimo 1024 byte, sufficiente per HTTP GET)
+        richiesta = client_socket.recv(1024).decode('utf-8')
+        
+        # Estraiamo la prima riga (es. "GET /led_on HTTP/1.1")
+        prima_riga = richiesta.split('\r\n')[0]
+        print("Richiesta ricevuta:", prima_riga)
+        
+        # Individuiamo il percorso richiesto
+        # Esempio: "GET /led_on HTTP/1.1" -> "/led_on"
+        #          "GET / HTTP/1.1"      -> "/"
+        percorso = prima_riga.split(' ')[1]
+        
+        # === LOGICA DI CONTROLLO ===
+        # In base al percorso, decidiamo cosa fare
+        
+        if percorso == "/led_on":
+            PIN_LED.on()
+            stato_led = "ACCESO"
+            print("LED acceso")
+        elif percorso == "/led_off":
+            PIN_LED.off()
+            stato_led = "SPENTO"
+            print("LED spento")
+        elif percorso == "/":
+            # Pagina principale, nessuna azione
+            pass
+        else:
+            # Percorso non riconosciuto (es. /favicon.ico)
+            # Non facciamo nulla di speciale, mostriamo comunque la pagina
+            pass
+        
+        # === PREPARAZIONE DELLA RISPOSTA ===
+        # Leggiamo i dati del sensore
+        temp, umid = leggi_dht()
+        
+        # Generiamo la pagina HTML con i dati aggiornati
+        pagina_html = genera_pagina_web(temp, umid, stato_led)
+        
+        # Costruiamo l'intestazione HTTP
+        # 200 OK = richiesta andata a buon fine
+        # Content-Type = tipo di contenuto (HTML)
+        intestazione = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"
+        
+        # Inviamo intestazione + pagina
+        risposta_completa = intestazione + pagina_html
+        client_socket.send(risposta_completa.encode('utf-8'))
+        
+    except Exception as e:
+        print("Errore nella gestione della richiesta:", e)
+    finally:
+        # Chiudiamo la connessione con il client
+        client_socket.close()
+
+# ==============================================
+# 8. LOOP PRINCIPALE
+# ==============================================
+print("=" * 40)
+print("Progetto 2: Web Server Controllo Remoto")
+print("=" * 40)
+
+# Connessione Wi-Fi
+connetti_wifi()
+
+# Avvio del server
+server = avvia_server()
+
+print("Pronto! Apri il browser e collegati all'IP mostrato sopra.")
+print("Premi Ctrl+C per fermare il server.")
+print("-" * 40)
+
+# Ciclo infinito: accetta connessioni in arrivo
+while True:
+    try:
+        # Accetta una connessione in ingresso
+        # accept() restituisce un nuovo socket per parlare con il client
+        # e l'indirizzo del client (IP e porta)
+        client_socket, client_addr = server.accept()
+        print("\nNuova connessione da:", client_addr)
+        
+        # Gestisce la richiesta di questo client
+        gestisci_richiesta(client_socket)
+        
+    except KeyboardInterrupt:
+        print("\n\nServer fermato dall'utente.")
+        break
+    except Exception as e:
+        print("Errore nel loop principale:", e)
+        time.sleep(1)
+
+# Pulizia finale
+PIN_LED.off()
+server.close()
+print("Server chiuso. Arrivederci!")
